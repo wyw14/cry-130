@@ -65,11 +65,15 @@ func (coordinator *Coordinator) Complete(ctx context.Context, incidentID model.I
 }
 
 func (coordinator *Coordinator) Kill(ctx context.Context, wellID, operationID model.ID, flow float64) error {
-	if err := coordinator.kill.SetKillFlow(ctx, wellID, flow); err != nil {
-		return fmt.Errorf("set kill flow: %w", err)
-	}
+	// Stop the retired circulation worker and wait for it to exit before
+	// establishing the kill flow. Otherwise the mud-pump ramp keeps issuing
+	// set-flow commands on the same standpipe while the kill pump takes over,
+	// driving both pumps to conflicting setpoints.
 	if err := coordinator.circulation.StopAndWait(ctx, operationID); err != nil {
 		return fmt.Errorf("stop retired circulation worker: %w", err)
+	}
+	if err := coordinator.kill.SetKillFlow(ctx, wellID, flow); err != nil {
+		return fmt.Errorf("set kill flow: %w", err)
 	}
 	_, err := coordinator.publisher.Publish(ctx, wellID.String(), "emergency.kill-flow", map[string]any{"operation_id": operationID, "flow": flow})
 	return err

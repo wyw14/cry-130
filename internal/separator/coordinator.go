@@ -39,9 +39,10 @@ func (coordinator *Coordinator) Switch(ctx context.Context, wellID model.ID, sta
 		return Route{}, fmt.Errorf("distinct standby separator is required")
 	}
 	failed := route.ActiveTrain
-	if err := driver.Connect(ctx, standby); err != nil {
-		return Route{}, fmt.Errorf("connect standby train: %w", err)
-	}
+	// Isolate the failed train and confirm the pressure differential has
+	// stabilized before opening the standby inlet. Connecting the standby
+	// while the failed outlet is still live reverses wellhead flow; doing so
+	// before the differential settles risks a surge on cut-over.
 	if err := driver.Isolate(ctx, failed); err != nil {
 		return Route{}, fmt.Errorf("isolate failed train: %w", err)
 	}
@@ -56,6 +57,9 @@ func (coordinator *Coordinator) Switch(ctx context.Context, wellID model.ID, sta
 	}
 	if absolute(failedPressure-standbyPressure) > coordinator.maxDifferential {
 		return Route{}, fmt.Errorf("separator pressure differential is not stable")
+	}
+	if err := driver.Connect(ctx, standby); err != nil {
+		return Route{}, fmt.Errorf("connect standby train: %w", err)
 	}
 	route.StandbyTrain = failed
 	route.ActiveTrain = standby

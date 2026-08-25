@@ -34,9 +34,6 @@ func (coordinator *Coordinator) BeginClose(ctx context.Context, wellID, operatio
 		return Barrier{}, err
 	}
 	barrier := Barrier{WellID: wellID, OperationID: operationID, Epoch: epoch, Command: command, Status: model.SignalPending}
-	if exists {
-		barrier.Command = current.Command
-	}
 	if err := coordinator.state.Put(barrier); err != nil {
 		coordinator.mu.Unlock()
 		return Barrier{}, err
@@ -55,9 +52,9 @@ func (coordinator *Coordinator) ApplyAck(ctx context.Context, wellID model.ID, a
 		coordinator.mu.Unlock()
 		return Barrier{}, fmt.Errorf("barrier command not found")
 	}
-	if !barrier.Command.Matches(ack) || ack.State != "closed" {
+	if ack.Epoch != barrier.Epoch || !barrier.Command.Matches(ack) || ack.State != "closed" {
 		coordinator.mu.Unlock()
-		return Barrier{}, fmt.Errorf("feedback does not belong to current barrier command")
+		return Barrier{}, fmt.Errorf("feedback does not belong to current barrier epoch")
 	}
 	barrier.Closed = true
 	barrier.Status = model.SignalReady

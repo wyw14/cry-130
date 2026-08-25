@@ -36,17 +36,14 @@ func (coordinator *Coordinator) Reserve(ctx context.Context, wellID, generation 
 	coordinator.mu.Lock()
 	now := coordinator.now()
 	coordinator.removeExpiredLocked(now)
-	used := coordinator.usedLocked(now)
-	coordinator.mu.Unlock()
-	time.Sleep(5 * time.Millisecond)
-	if used+flow > coordinator.capacity {
-		return Lease{}, fmt.Errorf("shared injection pump capacity exceeded")
-	}
-	coordinator.mu.Lock()
-	coordinator.removeExpiredLocked(now)
-	if _, err := coordinator.publisher.Publish(context.Background(), wellID.String(), "injection.capacity-check", map[string]any{"used": used}); err != nil {
+	// Capacity check and lease grant must run under a single critical section. The shared
+	// injection pump has one nameplate, so every parallel lease contends for the same pool.
+	// Re-checking used flow here — after acquiring the lock and dropping stale leases —
+	// guarantees the committed total cannot exceed capacity, and a well that loses the
+	// contest returns before any flow setpoint is issued to the driver.
+	if used := coordinator.usedLocked(now); used+flow > coordinator.capacity {
 		coordinator.mu.Unlock()
-		return Lease{}, err
+		return Lease{}, fmt.Errorf("shared injection pump capacity exceeded")
 	}
 	coordinator.fence++
 	lease, err := NewLease(wellID, generation, flow, coordinator.fence, coordinator.ttl, now)
